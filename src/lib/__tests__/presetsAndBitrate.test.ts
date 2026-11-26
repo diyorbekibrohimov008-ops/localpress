@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { planVideoCompression } from "../bitratePlanner";
+import { describe, expect, it, vi } from "vitest";
+import {
+  getSafeFfmpegThreadCount,
+  planVideoCompression,
+} from "../bitratePlanner";
+import {
+  compressVideoLocally,
+  createThrottledProgress,
+  isAbortError,
+} from "../videoEngine";
 import {
   buildCompressedFilename,
   computeSavingsPercent,
@@ -77,5 +85,52 @@ describe("planVideoCompression", () => {
     expect(muted.audioKbps).toBe(0);
     expect(muted.videoKbps).toBeGreaterThan(withAudio.videoKbps);
     expect(muted.ffmpegVideoArgs).toContain("-an");
+  });
+
+  it("caps FFmpeg threads and uses ultrafast preset for 220MB videos so the browser stays responsive", () => {
+    expect(getSafeFfmpegThreadCount(22, true)).toBeLessThanOrEqual(3);
+    expect(getSafeFfmpegThreadCount(4, true)).toBe(2);
+    expect(getSafeFfmpegThreadCount(22, false)).toBe(1);
+
+    const largePlan = planVideoCompression({
+      durationSeconds: 180,
+      originalBytes: 220 * 1024 * 1024,
+      targetBytes: 24.4 * 1024 * 1024,
+      width: 1920,
+      height: 1080,
+      maxThreads: 2,
+    });
+
+    const threadsIdx = largePlan.ffmpegVideoArgs.indexOf("-threads");
+    expect(threadsIdx).toBeGreaterThanOrEqual(0);
+    expect(largePlan.ffmpegVideoArgs[threadsIdx + 1]).toBe("2");
+
+    const presetIdx = largePlan.ffmpegVideoArgs.indexOf("-preset");
+    expect(presetIdx).toBeGreaterThanOrEqual(0);
+    expect(largePlan.ffmpegVideoArgs[presetIdx + 1]).toBe("ultrafast");
+  });
+
+  it("throttles progress callbacks and respects AbortSignal cancellation immediately", async () => {
+    const spy = vi.fn();
+    const emit = createThrottledProgress(spy, 1000);
+    emit(10, "Working...");
+    emit(11, "Working...");
+    emit(12, "Working...");
+    expect(spy).toHaveBeenCalledTimes(1);
+    emit(100, "Done", true);
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    const controller = new AbortController();
+    controller.abort();
+    const dummyVideo = new File([new Uint8Array(64)], "big.mp4", {
+      type: "video/mp4",
+    });
+
+    await expect(
+      compressVideoLocally(dummyVideo, {
+        targetBytes: 25 * 1024 * 1024,
+        signal: controller.signal,
+      })
+    ).rejects.toSatisfy((err: unknown) => isAbortError(err));
   });
 });

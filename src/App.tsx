@@ -21,7 +21,11 @@ import {
   generateSampleLegalPdf,
   generateSampleTestVideo,
 } from "./lib/sampleFiles";
-import { compressVideoLocally } from "./lib/videoEngine";
+import {
+  compressVideoLocally,
+  isAbortError,
+  terminateActiveFfmpeg,
+} from "./lib/videoEngine";
 import { createZipBlobFromBlobs } from "./lib/zipWriter";
 import type {
   CompressionJob,
@@ -54,6 +58,8 @@ export default function App() {
 
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const batchCancelledRef = useRef(false);
 
   const activeTargetMB = useMemo(() => {
     if (selectedPreset === "custom") return customMB;
@@ -68,8 +74,23 @@ export default function App() {
   );
 
   useEffect(() => {
-    const cleanup = installZeroUploadAudit();
-    return cleanup;
+    const cleanupAudit = installZeroUploadAudit();
+    const handleUnload = () => {
+      batchCancelledRef.current = true;
+      for (const controller of abortControllersRef.current.values()) {
+        controller.abort();
+      }
+      abortControllersRef.current.clear();
+      terminateActiveFfmpeg();
+    };
+    window.addEventListener("pagehide", handleUnload);
+    window.addEventListener("beforeunload", handleUnload);
+    return () => {
+      window.removeEventListener("pagehide", handleUnload);
+      window.removeEventListener("beforeunload", handleUnload);
+      handleUnload();
+      cleanupAudit();
+    };
   }, []);
 
   const updateJob = useCallback(
@@ -154,6 +175,8 @@ export default function App() {
 
       const targetBytes = getSafeTargetBytes(presetForTarget, effectiveMB);
       const startedAt = performance.now();
+      const controller = new AbortController();
+      abortControllersRef.current.set(jobId, controller);
 
       updateJob(jobId, {
         status: "compressing",
@@ -171,6 +194,7 @@ export default function App() {
             onProgress: (pct, stage) =>
               updateJob(jobId, { progress: pct, stageLabel: stage }),
           });
+          if (controller.signal.aborted) return;
           const elapsed = performance.now() - startedAt;
           updateJob(jobId, {
             status: "done",
@@ -201,6 +225,7 @@ export default function App() {
             onProgress: (pct, stage) =>
               updateJob(jobId, { progress: pct, stageLabel: stage }),
           });
+          if (controller.signal.aborted) return;
           const elapsed = performance.now() - startedAt;
           updateJob(jobId, {
             status: "done",
@@ -224,9 +249,11 @@ export default function App() {
           const result = await compressVideoLocally(targetJob.file, {
             targetBytes,
             muteAudio,
+            signal: controller.signal,
             onProgress: (pct, stage) =>
               updateJob(jobId, { progress: pct, stageLabel: stage }),
           });
+          if (controller.signal.aborted) return;
           const elapsed = performance.now() - startedAt;
           updateJob(jobId, {
             status: "done",
@@ -256,6 +283,15 @@ export default function App() {
           }));
         }
       } catch (err) {
+        if (controller.signal.aborted || isAbortError(err)) {
+          updateJob(jobId, {
+            status: "queued",
+            progress: 0,
+            stageLabel: "Stopped — ready to try again",
+            error: undefined,
+          });
+          return;
+        }
         updateJob(jobId, {
           status: "error",
           progress: 0,
@@ -265,16 +301,39 @@ export default function App() {
               ? err.message
               : "Something went wrong while shrinking this file.",
         });
+      } finally {
+        abortControllersRef.current.delete(jobId);
       }
     },
     [muteAudio, selectedPreset, updateJob]
   );
 
+  const handleCancelJob = useCallback(
+    (jobId: string) => {
+      batchCancelledRef.current = true;
+      const controller = abortControllersRef.current.get(jobId);
+      if (controller) {
+        controller.abort();
+        abortControllersRef.current.delete(jobId);
+      }
+      terminateActiveFfmpeg();
+      updateJob(jobId, {
+        status: "queued",
+        progress: 0,
+        stageLabel: "Stopped — ready to try again",
+        error: undefined,
+      });
+    },
+    [updateJob]
+  );
+
   const handleRunBatch = async () => {
+    batchCancelledRef.current = false;
     const queuedIds = jobsRef.current
       .filter((j) => j.status === "queued")
       .map((j) => j.id);
     for (const id of queuedIds) {
+      if (batchCancelledRef.current) break;
       await executeJob(id);
     }
   };
@@ -401,6 +460,7 @@ export default function App() {
           activeTargetMB={activeTargetMB}
           isProcessing={isProcessing}
           onStartSingle={(id) => void executeJob(id)}
+          onCancelJob={handleCancelJob}
           onRunBatch={() => void handleRunBatch()}
           onDownloadOne={(job) => {
             if (job.outputBlob) {

@@ -9,6 +9,7 @@ import {
   Loader2,
   Play,
   RotateCcw,
+  Square,
   Trash2,
 } from "lucide-react";
 import { computeSavingsPercent, formatBytes } from "../lib/presets";
@@ -19,6 +20,7 @@ interface JobQueueListProps {
   activeTargetMB: number;
   isProcessing: boolean;
   onStartSingle: (id: string) => void;
+  onCancelJob: (id: string) => void;
   onRunBatch: () => void;
   onDownloadOne: (job: CompressionJob) => void;
   onDownloadZip: () => void;
@@ -31,6 +33,7 @@ export function JobQueueList({
   activeTargetMB,
   isProcessing,
   onStartSingle,
+  onCancelJob,
   onRunBatch,
   onDownloadOne,
   onDownloadZip,
@@ -138,6 +141,17 @@ export function JobQueueList({
                     </button>
                   )}
 
+                  {(job.status === "probing" || job.status === "compressing") && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelJob(job.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      Stop
+                    </button>
+                  )}
+
                   {job.status === "done" && job.outputBlob && (
                     <>
                       <button
@@ -202,6 +216,11 @@ export function JobQueueList({
                       style={{ width: `${Math.max(4, job.progress)}%` }}
                     />
                   </div>
+                  {job.kind === "video" && job.originalSize >= 50 * 1024 * 1024 && (
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      Large video — shrinking safely in a background worker so your browser stays responsive. Click Stop anytime.
+                    </p>
+                  )}
                 </div>
               )}
 

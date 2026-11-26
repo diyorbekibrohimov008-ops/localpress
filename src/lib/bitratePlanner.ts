@@ -7,6 +7,27 @@ export interface VideoPlanInput {
   width?: number;
   height?: number;
   muteAudio?: boolean;
+  /** Cap FFmpeg worker threads so browser UI & other tabs stay responsive. */
+  maxThreads?: number;
+}
+
+const LARGE_VIDEO_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Picks a safe worker thread count that leaves at least half of the machine's
+ * CPU cores free for the browser UI, tabs, and OS compositor.
+ */
+export function getSafeFfmpegThreadCount(
+  hardwareConcurrency?: number,
+  multiThreaded = true
+): number {
+  if (!multiThreaded) return 1;
+  const cores =
+    hardwareConcurrency ??
+    (typeof navigator !== "undefined" && navigator.hardwareConcurrency
+      ? navigator.hardwareConcurrency
+      : 4);
+  return Math.max(1, Math.min(3, Math.floor(cores / 2)));
 }
 
 /**
@@ -16,9 +37,11 @@ export interface VideoPlanInput {
 export function planVideoCompression(input: VideoPlanInput): VideoCompressionPlan {
   const safeDuration = Math.max(1, input.durationSeconds || 1);
   const safeTargetBytes = Math.max(200 * 1024, input.targetBytes);
+  const isLargeFile = input.originalBytes >= LARGE_VIDEO_BYTES;
 
-  // Reserve 5% for MP4 container muxing overhead and bitrate overshoot spikes.
-  const containerSafety = 0.95;
+  // Reserve 5% (10% on large files) for MP4 container muxing overhead so large
+  // videos fit under the target on Pass 1 without a slow second encode pass.
+  const containerSafety = isLargeFile ? 0.9 : 0.95;
   const totalBudgetKbps = Math.floor(
     (safeTargetBytes * containerSafety * 8) / (safeDuration * 1000)
   );
@@ -65,7 +88,15 @@ export function planVideoCompression(input: VideoPlanInput): VideoCompressionPla
     ? `scale=-2:'min(ih,${maxHeight})'`
     : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
 
+  const threads = Math.max(
+    1,
+    Math.min(4, Math.floor(input.maxThreads ?? getSafeFfmpegThreadCount()))
+  );
+  const preset = isLargeFile || safeDuration > 60 ? "ultrafast" : "superfast";
+
   const ffmpegVideoArgs = [
+    "-threads",
+    String(threads),
     "-vf",
     scaleFilter,
     "-r",
@@ -73,7 +104,7 @@ export function planVideoCompression(input: VideoPlanInput): VideoCompressionPla
     "-c:v",
     "libx264",
     "-preset",
-    "veryfast",
+    preset,
     "-b:v",
     `${videoKbps}k`,
     "-maxrate",
