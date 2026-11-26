@@ -287,7 +287,9 @@ async function fetchToBlobURL(
   if (!res.ok) {
     throw new Error(`Could not download local video tool (${res.status})`);
   }
-  const total = Number(res.headers.get("content-length") || 0);
+  // Only trust Content-Length for percentage when response is not compressed
+  const isCompressed = Boolean(res.headers.get("content-encoding"));
+  const total = isCompressed ? 0 : Number(res.headers.get("content-length") || 0);
   if (!res.body || !onDownloadProgress) {
     const buf = await res.arrayBuffer();
     return URL.createObjectURL(new Blob([buf], { type: mimeType }));
@@ -350,12 +352,15 @@ async function ensureCoreAssets(
         signal,
         (received, total) => {
           const mb = (received / (1024 * 1024)).toFixed(1);
+          const knownTotal = total > 0 && received <= total ? total : 0;
           const pct =
-            total > 0 ? Math.min(13, 6 + Math.round((received / total) * 7)) : 9;
+            knownTotal > 0
+              ? Math.min(13, 6 + Math.round((received / knownTotal) * 7))
+              : Math.min(13, 6 + Math.round((received / (32 * 1024 * 1024)) * 7));
           emitProgress(
             pct,
-            total > 0
-              ? `Downloading local video tool (${mb} / ${(total / (1024 * 1024)).toFixed(0)} MB)...`
+            knownTotal > 0
+              ? `Downloading local video tool (${mb} / ${(knownTotal / (1024 * 1024)).toFixed(0)} MB)...`
               : `Downloading local video tool (${mb} MB)...`
           );
         }
