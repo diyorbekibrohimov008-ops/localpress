@@ -76,12 +76,8 @@ const FFMPEG_ESM =
   "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/esm/index.js";
 const FFMPEG_WORKER_ESM =
   "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/esm/worker.js";
-const FFMPEG_UTIL_ESM =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/dist/esm/index.js";
-const CORE_MT_BASE =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.10/dist/esm";
 const CORE_ST_BASE =
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
+  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm";
 
 const MAX_BROWSER_FALLBACK_BYTES = 100 * 1024 * 1024;
 const LARGE_SINGLE_PASS_BYTES = 80 * 1024 * 1024;
@@ -281,6 +277,40 @@ async function withTimeoutAndAbort<T>(
   });
 }
 
+async function fetchToBlobURL(
+  url: string,
+  mimeType: string,
+  signal?: AbortSignal,
+  onDownloadProgress?: (received: number, total: number) => void
+): Promise<string> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    throw new Error(`Could not download local video tool (${res.status})`);
+  }
+  const total = Number(res.headers.get("content-length") || 0);
+  if (!res.body || !onDownloadProgress) {
+    const buf = await res.arrayBuffer();
+    return URL.createObjectURL(new Blob([buf], { type: mimeType }));
+  }
+
+  const reader = res.body.getReader();
+  const chunks: BlobPart[] = [];
+  let received = 0;
+
+  while (true) {
+    throwIfAborted(signal);
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      received += value.byteLength;
+      onDownloadProgress(received, total);
+    }
+  }
+
+  return URL.createObjectURL(new Blob(chunks, { type: mimeType }));
+}
+
 async function ensureCoreAssets(
   emitProgress: (percent: number, stage: string, force?: boolean) => void,
   signal?: AbortSignal
@@ -289,54 +319,59 @@ async function ensureCoreAssets(
 
   emitProgress(6, "Preparing local video tool (saved after first run)...", true);
 
-  const [{ FFmpeg }, { toBlobURL }] = await withTimeoutAndAbort(
-    Promise.all([
-      import(/* @vite-ignore */ FFMPEG_ESM),
-      import(/* @vite-ignore */ FFMPEG_UTIL_ESM),
-    ]),
-    8000,
+  const { FFmpeg } = await withTimeoutAndAbort(
+    import(/* @vite-ignore */ FFMPEG_ESM),
+    10000,
     "FFmpeg module load",
     signal
   );
 
-  const useMultiThread = isMultiThreadedWasmSupported();
-  const base = useMultiThread ? CORE_MT_BASE : CORE_ST_BASE;
+  // Use the single-worker FFmpeg Wasm core (1 dedicated background Web Worker)
+  // rather than core-mt (which pre-spawns 32 Emscripten pthread workers and can
+  // stall Chrome UI / tab navigation on large 200+ MB videos).
+  const base = CORE_ST_BASE;
 
   // Same-origin blob module worker avoids cross-origin Worker SecurityError under COEP
   const classWorkerURL = URL.createObjectURL(
     new Blob([`import "${FFMPEG_WORKER_ESM}";`], { type: "text/javascript" })
   );
 
-  const [coreURL, wasmURL, workerURL] = await Promise.all([
+  const [coreURL, wasmURL] = await Promise.all([
     withTimeoutAndAbort<string>(
-      toBlobURL(`${base}/ffmpeg-core.js`, "text/javascript") as Promise<string>,
-      15000,
+      fetchToBlobURL(`${base}/ffmpeg-core.js`, "text/javascript", signal),
+      20000,
       "FFmpeg core JS",
       signal
     ),
     withTimeoutAndAbort<string>(
-      toBlobURL(`${base}/ffmpeg-core.wasm`, "application/wasm") as Promise<string>,
-      30000,
+      fetchToBlobURL(
+        `${base}/ffmpeg-core.wasm`,
+        "application/wasm",
+        signal,
+        (received, total) => {
+          const mb = (received / (1024 * 1024)).toFixed(1);
+          const pct =
+            total > 0 ? Math.min(13, 6 + Math.round((received / total) * 7)) : 9;
+          emitProgress(
+            pct,
+            total > 0
+              ? `Downloading local video tool (${mb} / ${(total / (1024 * 1024)).toFixed(0)} MB)...`
+              : `Downloading local video tool (${mb} MB)...`
+          );
+        }
+      ),
+      60000,
       "FFmpeg Wasm",
       signal
     ),
-    useMultiThread
-      ? withTimeoutAndAbort<string>(
-          toBlobURL(`${base}/ffmpeg-core.worker.js`, "text/javascript") as Promise<string>,
-          15000,
-          "FFmpeg worker",
-          signal
-        )
-      : Promise.resolve<string | undefined>(undefined),
   ]);
 
   const assets: CachedCoreAssets = {
-    mode: useMultiThread ? "ffmpeg-mt" : "ffmpeg-st",
+    mode: "ffmpeg-st",
     FFmpegCtor: FFmpeg as new () => FFmpegLike,
     classWorkerURL,
     coreURL,
     wasmURL,
-    workerURL,
   };
   cachedAssets = assets;
   return assets;

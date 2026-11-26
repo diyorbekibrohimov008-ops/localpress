@@ -78,7 +78,7 @@ export function PrivacyAuditDrawer({
             <div className="text-xs text-slate-400">Local speed mode</div>
             <div className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-white">
               <Cpu className="h-4 w-4 text-teal-400" />
-              {metrics.sharedArrayBufferReady ? "Multi-core" : "Standard"}
+              Background worker
             </div>
           </div>
           <div className="col-span-2 rounded-xl border border-slate-800 bg-slate-950/80 p-3 sm:col-span-1">
