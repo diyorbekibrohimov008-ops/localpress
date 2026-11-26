@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildPdfFromPages, compressPdfLocally } from "../pdfEngine";
+import {
+  buildPdfFromPages,
+  compressPdfLocally,
+  readJpegDimensions,
+} from "../pdfEngine";
 
 function makeFakeJpeg(payloadSize: number, width = 1600, height = 1200): Uint8Array {
   // Minimal valid JPEG SOI + SOF0 header + filler + EOI so readJpegDimensions parses it
@@ -81,5 +85,23 @@ describe("pdfEngine", () => {
 
     const outText = new TextDecoder("latin1").decode(outBytes);
     expect(outText).toContain("CONFIDENTIAL COURT FILING");
+  });
+
+  it("parses JPEG dimensions even with 0xFF fill bytes and standalone markers", () => {
+    const jpegWithPadding = new Uint8Array([
+      0xff, 0xd8, // SOI
+      0xff, 0x01, // standalone TEM marker (no length field)
+      0xff, 0xff, 0xc0, // fill byte + SOF0
+      0x00, 0x0b, // length
+      0x08, // precision
+      0x04, 0x38, // height = 1080
+      0x07, 0x80, // width = 1920
+      0x03, 0x01, 0x11, 0x00,
+      0xff, 0xd9, // EOI
+    ]);
+    expect(readJpegDimensions(jpegWithPadding)).toEqual({
+      width: 1920,
+      height: 1080,
+    });
   });
 });

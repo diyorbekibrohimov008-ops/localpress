@@ -41,24 +41,24 @@ export function planVideoCompression(input: VideoPlanInput): VideoCompressionPla
 
   let maxHeight: number | null = null;
   let targetFps = 30;
-  let qualitySummary = "Crisp 1080p HD — High clarity";
+  let qualitySummary = "1080p HD quality";
 
   if (videoKbps >= 2500) {
     maxHeight = sourceHeight > 1080 ? 1080 : null;
     targetFps = 30;
-    qualitySummary = "Crisp 1080p HD — Great for desktop & Discord";
+    qualitySummary = "1080p HD quality";
   } else if (videoKbps >= 900) {
     maxHeight = sourceHeight > 720 ? 720 : null;
     targetFps = 30;
-    qualitySummary = "Sharp 720p HD — Balanced size & detail";
+    qualitySummary = "720p HD quality";
   } else if (videoKbps >= 360) {
     maxHeight = sourceHeight > 480 ? 480 : null;
     targetFps = 24;
-    qualitySummary = "Compact 480p — Smooth playback under strict caps";
+    qualitySummary = "480p compact quality";
   } else {
     maxHeight = sourceHeight > 360 ? 360 : null;
     targetFps = videoKbps < 160 ? 20 : 24;
-    qualitySummary = "Ultra-compact 360p — Optimized for tight portal caps";
+    qualitySummary = "360p extra-compact quality";
   }
 
   const scaleFilter = maxHeight
@@ -112,13 +112,13 @@ export function describeTargetForecast(
 ): string {
   const ratio = originalBytes > 0 ? (targetMB * 1024 * 1024) / originalBytes : 1;
   if (targetMB <= 2.2) {
-    return "Strict portal mode — prioritizes fitting under 2 MB";
+    return "Small web size — keeps files compact under 2 MB";
   }
   if (ratio >= 0.9) {
-    return "Light cleanup — keeps near-original visual fidelity";
+    return "Light shrink — looks nearly identical to the original";
   }
   if (ratio >= 0.4) {
-    return "Smart balance — sharp visuals with major size savings";
+    return "Balanced — clear picture with much smaller file size";
   }
-  return "Aggressive shrink — auto-scales resolution to avoid blockiness";
+  return "Strong shrink — automatically resizes so it stays clear";
 }

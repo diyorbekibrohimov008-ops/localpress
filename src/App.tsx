@@ -1,23 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  CheckCircle2,
-  Cpu,
-  ShieldCheck,
-  Sparkles,
-  Zap,
-} from "lucide-react";
+import { ShieldCheck, Zap } from "lucide-react";
 import { DropzoneCard } from "./components/DropzoneCard";
 import { JobQueueList } from "./components/JobQueueList";
 import { PresetSelector } from "./components/PresetSelector";
 import { PrivacyAuditDrawer } from "./components/PrivacyAuditDrawer";
-import { UpgradeModal } from "./components/UpgradeModal";
 import { compressImageLocally } from "./lib/imageEngine";
-import {
-  activateProLicense,
-  clearProLicense,
-  loadLicenseState,
-  type LicenseState,
-} from "./lib/license";
 import { compressPdfLocally } from "./lib/pdfEngine";
 import {
   buildCompressedFilename,
@@ -50,7 +37,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 export default function App() {
@@ -58,11 +45,9 @@ export default function App() {
   const [customMB, setCustomMB] = useState<number>(25);
   const [muteAudio, setMuteAudio] = useState<boolean>(false);
   const [jobs, setJobs] = useState<CompressionJob[]>([]);
-  const [license, setLicense] = useState<LicenseState>(() => loadLicenseState());
   const [privacyMetrics, setPrivacyMetrics] = useState<PrivacyMetrics>(() =>
     getInitialPrivacyMetrics()
   );
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [sampleBusy, setSampleBusy] = useState<"pdf" | "video" | null>(null);
@@ -137,13 +122,13 @@ export default function App() {
           targetMB: effectiveMB,
           status: "queued",
           progress: 0,
-          stageLabel: "Ready in local browser memory",
+          stageLabel: "Ready on your device",
         });
       }
 
       if (rejected.length > 0) {
         setBannerError(
-          `Unsupported file format skipped: ${rejected.join(", ")}. Supported: MP4, MOV, WebM, MKV, PDF, JPG, PNG, WebP.`
+          `Unsupported file format skipped: ${rejected.join(", ")}. Try MP4, MOV, WebM, PDF, JPG, PNG, or WebP.`
         );
       }
 
@@ -174,7 +159,7 @@ export default function App() {
         status: "compressing",
         targetMB: effectiveMB,
         progress: 5,
-        stageLabel: "Starting local WebAssembly engine...",
+        stageLabel: "Starting on your device...",
         error: undefined,
         warnings: undefined,
       });
@@ -190,7 +175,7 @@ export default function App() {
           updateJob(jobId, {
             status: "done",
             progress: 100,
-            stageLabel: "Complete",
+            stageLabel: "Done",
             outputBlob: result.blob,
             outputSize: result.outputSize,
             outputName: buildCompressedFilename(targetJob.file.name, "pdf"),
@@ -199,7 +184,7 @@ export default function App() {
             textPreserved: result.textPreserved,
             qualityNote:
               result.imagesRecompressed > 0
-                ? `${result.imagesRecompressed} embedded image(s) optimized`
+                ? `${result.imagesRecompressed} embedded image(s) shrunk`
                 : undefined,
             warnings: result.warnings,
           });
@@ -220,7 +205,7 @@ export default function App() {
           updateJob(jobId, {
             status: "done",
             progress: 100,
-            stageLabel: "Complete",
+            stageLabel: "Done",
             outputBlob: result.blob,
             outputSize: result.outputSize,
             outputName: buildCompressedFilename(targetJob.file.name, "image"),
@@ -246,7 +231,7 @@ export default function App() {
           updateJob(jobId, {
             status: "done",
             progress: 100,
-            stageLabel: "Complete",
+            stageLabel: "Done",
             outputBlob: result.blob,
             outputSize: result.outputSize,
             outputName: buildCompressedFilename(
@@ -274,11 +259,11 @@ export default function App() {
         updateJob(jobId, {
           status: "error",
           progress: 0,
-          stageLabel: "Failed",
+          stageLabel: "Could not shrink file",
           error:
             err instanceof Error
               ? err.message
-              : "Unexpected compression error",
+              : "Something went wrong while shrinking this file.",
         });
       }
     },
@@ -286,10 +271,6 @@ export default function App() {
   );
 
   const handleRunBatch = async () => {
-    if (!license.isPro) {
-      setUpgradeOpen(true);
-      return;
-    }
     const queuedIds = jobsRef.current
       .filter((j) => j.status === "queued")
       .map((j) => j.id);
@@ -299,11 +280,7 @@ export default function App() {
   };
 
   const handleDownloadZip = async () => {
-    if (!license.isPro) {
-      setUpgradeOpen(true);
-      return;
-    }
-    const doneFiles = jobs
+    const doneFiles = jobsRef.current
       .filter((j) => j.status === "done" && j.outputBlob)
       .map((j) => ({
         name: j.outputName ?? buildCompressedFilename(j.file.name, j.kind),
@@ -319,13 +296,12 @@ export default function App() {
     setBannerError(null);
     try {
       const pdfFile = await generateSampleLegalPdf();
-      // Auto-select Court Portal (2 MB) so user can test strict legal PDF shrinking right away
-      setSelectedPreset("court");
+      setSelectedPreset("web");
       setCustomMB(2);
       enqueueFiles([pdfFile], 2);
     } catch (err) {
       setBannerError(
-        err instanceof Error ? err.message : "Failed to generate sample PDF"
+        err instanceof Error ? err.message : "Could not make sample PDF"
       );
     } finally {
       setSampleBusy(null);
@@ -337,13 +313,12 @@ export default function App() {
     setBannerError(null);
     try {
       const videoFile = await generateSampleTestVideo();
-      // Suggest 1.5 MB target so compression savings on the 3.6 MB sample clip are dramatic
-      setSelectedPreset("court");
+      setSelectedPreset("web");
       setCustomMB(2);
       enqueueFiles([videoFile], 2);
     } catch (err) {
       setBannerError(
-        err instanceof Error ? err.message : "Failed to generate sample video"
+        err instanceof Error ? err.message : "Could not make sample video"
       );
     } finally {
       setSampleBusy(null);
@@ -355,110 +330,74 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Ambient top glow */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-gradient-to-b from-teal-500/10 via-sky-500/5 to-transparent" />
+      {/* Subtle studio stage glow */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-gradient-to-b from-teal-500/10 via-sky-500/5 to-transparent" />
 
-      <header className="relative border-b border-slate-800/80 bg-slate-950/85 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+      <header className="relative border-b border-slate-900/80">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-400 to-sky-400 text-slate-950 shadow-md shadow-teal-500/20">
-              <Zap className="h-5 w-5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-teal-400 to-sky-400 text-slate-950 shadow-md shadow-teal-500/20">
+              <Zap className="h-4 w-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white">
-                  LocalPress
-                </span>
-                <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-teal-300">
-                  Wasm Local
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Zero-cloud video &amp; legal PDF compression
-              </p>
-            </div>
+            <span className="font-display text-base font-bold tracking-tight text-white">
+              LocalPress
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPrivacyOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{privacyMetrics.bytesUploaded} B uploaded</span>
-              <span className="text-emerald-500/60">&bull;</span>
-              <span className="inline-flex items-center gap-1">
-                <Cpu className="h-3 w-3" />
-                {privacyMetrics.sharedArrayBufferReady ? "MT Wasm" : "Local Wasm"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setUpgradeOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                license.isPro
-                  ? "border border-teal-400/40 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25"
-                  : "bg-amber-400 text-slate-950 hover:bg-amber-300"
-              }`}
-            >
-              {license.isPro ? (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Pro Lifetime Unlocked
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Unlock Batch ($15 Once)
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setPrivacyOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/80 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-teal-500/40 hover:text-teal-200"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span>How it works &amp; privacy</span>
+          </button>
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
-        <div className="text-center sm:text-left">
-          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Shrink files to fit your destination.{" "}
-            <span className="text-teal-300">Never upload a byte.</span>
+      <main className="relative mx-auto max-w-2xl space-y-6 px-4 py-10 sm:px-6 sm:py-14">
+        <div className="text-center">
+          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Shrink files to fit anywhere.
           </h1>
-          <p className="mt-2 max-w-2xl text-sm text-slate-400">
-            Skip cloud subscriptions and confusing bitrate dials. Pick Discord (25MB), Email (20MB), or Court Portal (2MB) — FFmpeg &amp; PDF optimization run directly on your device on Windows, Mac, or Chromebook.
+          <p className="mx-auto mt-3 max-w-lg text-base text-slate-300">
+            Shrink videos and PDFs right on your computer — nothing is uploaded. 100% free.
+          </p>
+          <p className="mt-4 text-xs text-slate-400">
+            1. Pick a target &nbsp;&rarr;&nbsp; 2. Drop files &nbsp;&rarr;&nbsp; 3. Download
           </p>
         </div>
 
         {bannerError && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+            className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
           >
             {bannerError}
           </div>
         )}
 
-        <PresetSelector
-          selectedPreset={selectedPreset}
-          customMB={customMB}
-          muteAudio={muteAudio}
-          referenceOriginalBytes={referenceOriginalBytes}
-          onSelectPreset={handleSelectPreset}
-          onChangeCustomMB={handleChangeCustomMB}
-          onToggleMuteAudio={setMuteAudio}
-        />
+        <div className="space-y-5">
+          <PresetSelector
+            selectedPreset={selectedPreset}
+            customMB={customMB}
+            muteAudio={muteAudio}
+            referenceOriginalBytes={referenceOriginalBytes}
+            onSelectPreset={handleSelectPreset}
+            onChangeCustomMB={handleChangeCustomMB}
+            onToggleMuteAudio={setMuteAudio}
+          />
 
-        <DropzoneCard
-          onFilesSelected={(files) => enqueueFiles(files)}
-          onGenerateSamplePdf={handleGenerateSamplePdf}
-          onGenerateSampleVideo={handleGenerateSampleVideo}
-          sampleBusy={sampleBusy}
-        />
+          <DropzoneCard
+            onFilesSelected={(files) => enqueueFiles(files)}
+            onGenerateSamplePdf={handleGenerateSamplePdf}
+            onGenerateSampleVideo={handleGenerateSampleVideo}
+            sampleBusy={sampleBusy}
+          />
+        </div>
 
         <JobQueueList
           jobs={jobs}
-          isPro={license.isPro}
           activeTargetMB={activeTargetMB}
           isProcessing={isProcessing}
           onStartSingle={(id) => void executeJob(id)}
@@ -476,42 +415,12 @@ export default function App() {
             setJobs((prev) => prev.filter((j) => j.id !== id))
           }
           onRecompressWithTarget={(id) => void executeJob(id, activeTargetMB)}
-          onOpenUpgrade={() => setUpgradeOpen(true)}
         />
 
-        {/* Subtle Footer Value Summary */}
-        <footer className="grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-6 text-xs text-slate-400 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800/60 bg-slate-900/40 p-3.5">
-            <div className="font-semibold text-slate-200">Zero Cloud Privacy</div>
-            <p className="mt-1">
-              Legal PDFs &amp; client recordings stay in browser RAM. Verified 0 bytes uploaded.
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800/60 bg-slate-900/40 p-3.5">
-            <div className="font-semibold text-slate-200">No Bitrate Dials</div>
-            <p className="mt-1">
-              Auto-calculates optimal H.264/AAC &amp; PDF image density to stay strictly under cap.
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800/60 bg-slate-900/40 p-3.5">
-            <div className="font-semibold text-slate-200">
-              Free Single-File • $15 Batch
-            </div>
-            <p className="mt-1">
-              Free forever 1-by-1. Unlock multi-file batch + ZIP export once for $15 (no subscription).
-            </p>
-          </div>
+        <footer className="pt-4 text-center text-xs text-slate-500">
+          Files stay on your computer &bull; Unlimited batch &amp; ZIP export &bull; 100% free forever
         </footer>
       </main>
-
-      <UpgradeModal
-        open={upgradeOpen}
-        isPro={license.isPro}
-        activeKey={license.licenseKey}
-        onClose={() => setUpgradeOpen(false)}
-        onActivateKey={(key) => setLicense(activateProLicense(key))}
-        onResetLicense={() => setLicense(clearProLicense())}
-      />
 
       <PrivacyAuditDrawer
         open={privacyOpen}

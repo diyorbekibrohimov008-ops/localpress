@@ -450,7 +450,7 @@ async function compressPdfStructural(
     const pass = passes[pIdx];
     options.onProgress?.(
       20 + pIdx * 22,
-      `Optimizing PDF objects & embedded scans (pass ${pIdx + 1})...`
+      `Shrinking images inside PDF (step ${pIdx + 1})...`
     );
 
     let imagesRecompressed = 0;
@@ -546,25 +546,37 @@ export function readJpegDimensions(
 ): { width: number; height: number } | null {
   if (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return null;
   let i = 2;
-  while (i + 9 < jpeg.length) {
+  while (i + 1 < jpeg.length) {
     if (jpeg[i] !== 0xff) {
       i++;
       continue;
     }
-    const marker = jpeg[i + 1];
-    // SOF0..SOF2 markers carry dimensions
-    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
-      const height = (jpeg[i + 5] << 8) | jpeg[i + 6];
-      const width = (jpeg[i + 7] << 8) | jpeg[i + 8];
-      return { width, height };
+    while (i < jpeg.length && jpeg[i] === 0xff) {
+      i++;
+    }
+    if (i >= jpeg.length) break;
+    const marker = jpeg[i];
+    i++;
+    // Standalone markers without length payload
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      continue;
     }
     if (marker === 0xd9 || marker === 0xda) break;
-    const segLen = (jpeg[i + 2] << 8) | jpeg[i + 3];
-    if (segLen < 2) break;
-    i += 2 + segLen;
+    if (i + 1 >= jpeg.length) break;
+    const segLen = (jpeg[i] << 8) | jpeg[i + 1];
+    if (segLen < 2 || i + segLen > jpeg.length) break;
+    // SOF0..SOF2 markers carry dimensions
+    if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && segLen >= 7) {
+      const height = (jpeg[i + 3] << 8) | jpeg[i + 4];
+      const width = (jpeg[i + 5] << 8) | jpeg[i + 6];
+      return { width, height };
+    }
+    i += segLen;
   }
   return null;
 }
+
+let cachedPdfWorkerUrl: string | null = null;
 
 async function compressPdfViaRasterFallback(
   pdfBytes: Uint8Array,
@@ -575,7 +587,7 @@ async function compressPdfViaRasterFallback(
   }
 
   try {
-    options.onProgress?.(68, "Loading local PDF page renderer for deep shrink...");
+    options.onProgress?.(68, "Preparing deeper PDF shrink...");
     const pdfjsUrl =
       "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs";
     const pdfjsWorkerUrl =
@@ -589,10 +601,13 @@ async function compressPdfViaRasterFallback(
     ]);
 
     if (pdfjs.GlobalWorkerOptions) {
-      const workerCode = `import "${pdfjsWorkerUrl}";`;
-      pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(
-        new Blob([workerCode], { type: "text/javascript" })
-      );
+      if (!cachedPdfWorkerUrl) {
+        const workerCode = `import "${pdfjsWorkerUrl}";`;
+        cachedPdfWorkerUrl = URL.createObjectURL(
+          new Blob([workerCode], { type: "text/javascript" })
+        );
+      }
+      pdfjs.GlobalWorkerOptions.workerSrc = cachedPdfWorkerUrl;
     }
 
     const doc = await pdfjs.getDocument({ data: pdfBytes.slice() }).promise;
@@ -609,7 +624,7 @@ async function compressPdfViaRasterFallback(
       for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
         options.onProgress?.(
           72 + Math.round((pageNo / doc.numPages) * 22),
-          `Raster-optimizing page ${pageNo}/${doc.numPages} locally...`
+          `Shrinking page ${pageNo} of ${doc.numPages}...`
         );
         const page = await doc.getPage(pageNo);
         const viewport = page.getViewport({ scale: attempt.scale });
@@ -656,13 +671,13 @@ export async function compressPdfLocally(
   file: File,
   options: PdfCompressOptions
 ): Promise<PdfCompressResult> {
-  options.onProgress?.(10, "Inspecting PDF structure locally...");
+  options.onProgress?.(10, "Checking PDF pages...");
   const originalBytes = new Uint8Array(await file.arrayBuffer());
   const warnings: string[] = [];
 
   const structural = await compressPdfStructural(originalBytes, options);
   if (structural && structural.bytes.length <= options.targetBytes) {
-    options.onProgress?.(100, "Done — selectable text preserved");
+    options.onProgress?.(100, "Done — selectable text kept");
     const copy = new Uint8Array(structural.bytes.length);
     copy.set(structural.bytes);
     return {
@@ -684,9 +699,9 @@ export async function compressPdfLocally(
     rasterBytes.length < originalBytes.length
   ) {
     warnings.push(
-      "Converted pages to high-density compressed images to meet your strict MB target."
+      "Converted pages to compact page images so the file fits your target size."
     );
-    options.onProgress?.(100, "Done — optimized for strict upload limit");
+    options.onProgress?.(100, "Done — shrunk to fit target");
     const copy = new Uint8Array(rasterBytes.length);
     copy.set(rasterBytes);
     return {
@@ -707,11 +722,11 @@ export async function compressPdfLocally(
 
   if (bestBytes.length > options.targetBytes) {
     warnings.push(
-      "PDF is already tightly compressed or uses compressed object streams that exceeded target offline."
+      "This PDF is already tightly packed and couldn't go smaller while staying offline."
     );
   }
 
-  options.onProgress?.(100, "Finished local PDF optimization");
+  options.onProgress?.(100, "Finished shrinking PDF");
   const copy = new Uint8Array(bestBytes.length);
   copy.set(bestBytes);
   return {

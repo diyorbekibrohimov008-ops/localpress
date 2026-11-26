@@ -8,7 +8,7 @@ export const DESTINATION_PRESETS: DestinationPreset[] = [
     targetMB: 25,
     safeCapMB: 24.3,
     description: "Fits standard Discord server & DM uploads without Nitro.",
-    audienceTag: "Clips & Screen Captures",
+    audienceTag: "Clips & chats",
   },
   {
     id: "email",
@@ -16,8 +16,17 @@ export const DESTINATION_PRESETS: DestinationPreset[] = [
     limitLabel: "20 MB",
     targetMB: 20,
     safeCapMB: 19.3,
-    description: "Clears Gmail, Outlook, and corporate attachment filters.",
-    audienceTag: "Client Recordings",
+    description: "Fits Gmail, Outlook, and email attachments cleanly.",
+    audienceTag: "Attachments",
+  },
+  {
+    id: "web",
+    label: "Web",
+    limitLabel: "2 MB",
+    targetMB: 2,
+    safeCapMB: 1.9,
+    description: "Small enough for strict web forms, portals, and fast uploads.",
+    audienceTag: "Forms & portals",
   },
   {
     id: "court",
@@ -37,6 +46,12 @@ export const DESTINATION_PRESETS: DestinationPreset[] = [
     description: "Fast inline preview in Slack, Teams, and Notion.",
     audienceTag: "Team Updates",
   },
+];
+
+export const SIMPLE_PRESET_IDS: Array<Exclude<PresetId, "custom">> = [
+  "discord",
+  "email",
+  "web",
 ];
 
 export const MB_IN_BYTES = 1024 * 1024;

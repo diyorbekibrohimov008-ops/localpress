@@ -2,23 +2,20 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
-  Cpu,
   Download,
   FileText,
   Film,
   Image as ImageIcon,
   Loader2,
-  Lock,
   Play,
   RotateCcw,
   Trash2,
 } from "lucide-react";
 import { computeSavingsPercent, formatBytes } from "../lib/presets";
-import type { CompressionJob, EngineMode } from "../types/compression";
+import type { CompressionJob } from "../types/compression";
 
 interface JobQueueListProps {
   jobs: CompressionJob[];
-  isPro: boolean;
   activeTargetMB: number;
   isProcessing: boolean;
   onStartSingle: (id: string) => void;
@@ -27,21 +24,10 @@ interface JobQueueListProps {
   onDownloadZip: () => void;
   onRemoveJob: (id: string) => void;
   onRecompressWithTarget: (id: string) => void;
-  onOpenUpgrade: () => void;
 }
-
-const ENGINE_LABELS: Record<EngineMode, string> = {
-  "ffmpeg-mt": "FFmpeg.wasm (Multi-Thread)",
-  "ffmpeg-st": "FFmpeg.wasm (Single-Thread)",
-  "browser-native": "Browser Hardware Codec",
-  "pdf-structural": "PDF Optimizer (Text Preserved)",
-  "pdf-raster": "PDF Deep Page Shrink",
-  "image-canvas": "Canvas Binary Search",
-};
 
 export function JobQueueList({
   jobs,
-  isPro,
   activeTargetMB,
   isProcessing,
   onStartSingle,
@@ -50,7 +36,6 @@ export function JobQueueList({
   onDownloadZip,
   onRemoveJob,
   onRecompressWithTarget,
-  onOpenUpgrade,
 }: JobQueueListProps) {
   if (jobs.length === 0) return null;
 
@@ -59,23 +44,21 @@ export function JobQueueList({
 
   return (
     <section
-      aria-label="Compression queue"
-      className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-xl"
+      aria-label="Your files"
+      className="rounded-3xl border border-slate-800/90 bg-slate-900/70 p-5 shadow-xl"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">
-            Local Queue ({jobs.length} {jobs.length === 1 ? "file" : "files"})
+            Your files ({jobs.length})
           </h2>
           <p className="text-xs text-slate-400">
-            {isPro
-              ? "Pro Lifetime active — compress entire batches and download as a single ZIP."
-              : "Free Tier compresses 1 file at a time. Upgrade once ($15) for batch queue + ZIP export."}
+            Shrink one at a time or all at once — batch and ZIP downloads are free.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {queuedJobs.length > 1 && isPro && (
+          {queuedJobs.length > 1 && (
             <button
               type="button"
               disabled={isProcessing}
@@ -83,31 +66,18 @@ export function JobQueueList({
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-400 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-teal-300 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
-              Compress All ({queuedJobs.length})
-            </button>
-          )}
-
-          {queuedJobs.length > 1 && !isPro && (
-            <button
-              type="button"
-              onClick={onOpenUpgrade}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              Unlock Batch Queue ($15 Lifetime)
+              Shrink all ({queuedJobs.length})
             </button>
           )}
 
           {completedJobs.length >= 2 && (
             <button
               type="button"
-              onClick={isPro ? onDownloadZip : onOpenUpgrade}
+              onClick={onDownloadZip}
               className="inline-flex items-center gap-1.5 rounded-xl border border-teal-500/40 bg-teal-500/15 px-3.5 py-2 text-xs font-semibold text-teal-200 transition hover:bg-teal-500/25"
             >
               <Archive className="h-3.5 w-3.5" />
-              {isPro
-                ? `Download All (${completedJobs.length}) .zip`
-                : "Download All .zip (Pro)"}
+              Download all as ZIP ({completedJobs.length})
             </button>
           )}
         </div>
@@ -132,11 +102,11 @@ export function JobQueueList({
           return (
             <div
               key={job.id}
-              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+              className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-teal-300">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-teal-300">
                     <KindIcon className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
@@ -144,18 +114,13 @@ export function JobQueueList({
                       {job.file.name}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                      <span>Original: {formatBytes(job.originalSize)}</span>
-                      <span>&bull;</span>
-                      <span>Target: &le; {job.targetMB} MB</span>
-                      {job.engineUsed && (
-                        <>
-                          <span>&bull;</span>
-                          <span className="inline-flex items-center gap-1 text-slate-300">
-                            <Cpu className="h-3 w-3 text-teal-400" />
-                            {ENGINE_LABELS[job.engineUsed]}
-                          </span>
-                        </>
-                      )}
+                      <span className="tabular-nums">
+                        {formatBytes(job.originalSize)}
+                      </span>
+                      <span>&rarr;</span>
+                      <span className="tabular-nums">
+                        Under {job.targetMB} MB
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -166,10 +131,10 @@ export function JobQueueList({
                       type="button"
                       disabled={isProcessing}
                       onClick={() => onStartSingle(job.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-teal-300 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-400 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-teal-300 disabled:opacity-50"
                     >
                       <Play className="h-3 w-3" />
-                      Compress Now
+                      Shrink file
                     </button>
                   )}
 
@@ -179,11 +144,11 @@ export function JobQueueList({
                         type="button"
                         disabled={isProcessing}
                         onClick={() => onRecompressWithTarget(job.id)}
-                        title={`Re-run with current target (${activeTargetMB} MB)`}
+                        title={`Shrink again for ${activeTargetMB} MB target`}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        Re-run ({activeTargetMB} MB)
+                        Try {activeTargetMB} MB
                       </button>
                       <button
                         type="button"
@@ -204,7 +169,7 @@ export function JobQueueList({
                       className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      Retry
+                      Try again
                     </button>
                   )}
 
@@ -233,7 +198,7 @@ export function JobQueueList({
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-teal-400 to-sky-400 transition-all duration-200"
+                      className="h-full rounded-full bg-gradient-to-r from-teal-400 to-sky-400 transition-[width] duration-200"
                       style={{ width: `${Math.max(4, job.progress)}%` }}
                     />
                   </div>
@@ -241,24 +206,20 @@ export function JobQueueList({
               )}
 
               {job.status === "done" && job.outputSize !== undefined && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-900/70 px-3 py-2 text-xs">
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/70 px-3 py-2 text-xs">
                   <CheckCircle2
                     className={`h-4 w-4 shrink-0 ${
                       fitsTarget ? "text-emerald-400" : "text-amber-400"
                     }`}
                   />
-                  <span className="font-semibold text-white">
+                  <span className="font-semibold tabular-nums text-white">
                     {formatBytes(job.originalSize)} &rarr; {formatBytes(job.outputSize)}
                   </span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-semibold ${
-                      savings > 0
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-slate-700 text-slate-300"
-                    }`}
-                  >
-                    {savings >= 0 ? `-${savings}%` : `+${Math.abs(savings)}%`}
-                  </span>
+                  {savings > 0 && (
+                    <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-300">
+                      {savings}% smaller
+                    </span>
+                  )}
                   <span
                     className={`rounded-md px-2 py-0.5 font-medium ${
                       fitsTarget
@@ -267,17 +228,12 @@ export function JobQueueList({
                     }`}
                   >
                     {fitsTarget
-                      ? `Fits ≤ ${job.targetMB} MB ✓`
-                      : `Exceeds ${job.targetMB} MB cap`}
+                      ? `Fits under ${job.targetMB} MB`
+                      : `Still over ${job.targetMB} MB`}
                   </span>
-                  {job.durationMs !== undefined && (
-                    <span className="text-slate-400">
-                      in {(job.durationMs / 1000).toFixed(1)}s
-                    </span>
-                  )}
                   {job.kind === "pdf" && job.textPreserved !== undefined && (
-                    <span className="text-slate-300">
-                      &bull; {job.textPreserved ? "Selectable text kept" : "Page-image scan"}
+                    <span className="text-slate-400">
+                      &bull; {job.textPreserved ? "Text still selectable" : "Saved as compact pages"}
                     </span>
                   )}
                   {job.qualityNote && (

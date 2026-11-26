@@ -202,6 +202,7 @@ export async function generateSampleTestVideo(
   });
 
   const blob = await stopPromise;
+  stream.getTracks().forEach((track) => track.stop());
   return new File([blob], "Screen-Recording-Demo-720p.webm", {
     type: "video/webm",
   });

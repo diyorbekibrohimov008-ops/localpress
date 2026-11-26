@@ -35,17 +35,27 @@ export function installZeroUploadAudit(): () => void {
           ? input.href
           : input.url;
 
-    const method = (init?.method || "GET").toUpperCase();
+    const method = (
+      init?.method ||
+      (typeof Request !== "undefined" && input instanceof Request
+        ? input.method
+        : "GET")
+    ).toUpperCase();
     // Only static CDN runtime scripts/wasm (GET) are ever allowed; block/count any POST/PUT upload
-    if (method !== "GET" && method !== "HEAD" && init?.body) {
+    const hasBody =
+      init?.body !== undefined ||
+      (typeof Request !== "undefined" &&
+        input instanceof Request &&
+        input.body !== null);
+    if (method !== "GET" && method !== "HEAD" && hasBody) {
       activeUploadBytes +=
-        typeof init.body === "string"
+        typeof init?.body === "string"
           ? init.body.length
-          : init.body instanceof Blob
+          : init?.body instanceof Blob
             ? init.body.size
             : 1024;
       throw new Error(
-        `LocalPress Zero-Cloud Guard blocked outbound ${method} request to ${url}`
+        `LocalPress privacy guard blocked outbound ${method} request to ${url}`
       );
     }
 

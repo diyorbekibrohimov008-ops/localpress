@@ -1,6 +1,6 @@
 export type FileKind = "video" | "pdf" | "image";
 
-export type PresetId = "discord" | "email" | "court" | "slack" | "custom";
+export type PresetId = "discord" | "email" | "web" | "court" | "slack" | "custom";
 
 export type EngineMode =
   | "ffmpeg-mt"

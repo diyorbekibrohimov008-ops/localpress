@@ -45,6 +45,7 @@ const CORE_ST_BASE =
 
 let cachedFfmpeg: { instance: FFmpegLike; mode: "ffmpeg-mt" | "ffmpeg-st" } | null =
   null;
+let activeProgressHandler: ((evt: { progress: number }) => void) | null = null;
 
 export function isMultiThreadedWasmSupported(): boolean {
   return (
@@ -116,7 +117,7 @@ async function loadFfmpegRuntime(
 ): Promise<{ instance: FFmpegLike; mode: "ffmpeg-mt" | "ffmpeg-st" }> {
   if (cachedFfmpeg) return cachedFfmpeg;
 
-  onProgress?.(6, "Loading local WebAssembly FFmpeg core (cached after first run)...");
+  onProgress?.(6, "Preparing local video tool (saved after first run)...");
 
   const withTimeout = <T,>(
     promise: Promise<T>,
@@ -179,6 +180,9 @@ async function loadFfmpegRuntime(
   const mode: "ffmpeg-mt" | "ffmpeg-st" = useMultiThread
     ? "ffmpeg-mt"
     : "ffmpeg-st";
+  ffmpeg.on("progress", (evt) => {
+    activeProgressHandler?.(evt);
+  });
   cachedFfmpeg = { instance: ffmpeg, mode };
   return cachedFfmpeg;
 }
@@ -210,16 +214,16 @@ async function compressWithFfmpegWasm(
   let passOffset = 18;
   let passSpan = 76;
 
-  ffmpeg.on("progress", ({ progress }) => {
+  activeProgressHandler = ({ progress }) => {
     const clamped = Math.max(0, Math.min(1, progress || 0));
     const pct = Math.min(96, Math.round(passOffset + clamped * passSpan));
     options.onProgress?.(
       pct,
-      `Compressing locally in ${mode === "ffmpeg-mt" ? "multi-threaded" : "single-thread"} WebAssembly (${Math.round(clamped * 100)}%)...`
+      `Shrinking video on your device (${Math.round(clamped * 100)}%)...`
     );
-  });
+  };
 
-  options.onProgress?.(14, "Loading file into local Wasm memory...");
+  options.onProgress?.(14, "Loading video on your device...");
   const inputBytes = new Uint8Array(await file.arrayBuffer());
   await ffmpeg.writeFile(inputName, inputBytes);
 
@@ -233,7 +237,7 @@ async function compressWithFfmpegWasm(
     ]);
 
     if (exitCode !== 0) {
-      throw new Error(`FFmpeg exited with code ${exitCode}`);
+      throw new Error(`Video compression stopped unexpectedly (code ${exitCode})`);
     }
 
     let rawOut = await ffmpeg.readFile(outputName);
@@ -246,7 +250,7 @@ async function compressWithFfmpegWasm(
     if (outBytes.byteLength > options.targetBytes && outBytes.byteLength > 250 * 1024) {
       options.onProgress?.(
         76,
-        "Refining bitrate to fit strictly under destination cap..."
+        "Fine-tuning size to fit under your target..."
       );
       passOffset = 78;
       passSpan = 18;
@@ -284,14 +288,14 @@ async function compressWithFfmpegWasm(
 
     if (outBytes.byteLength > options.targetBytes) {
       warnings.push(
-        "Video hit minimum readable bitrate for its duration; consider trimming or muting audio to go smaller."
+        "This clip is already as small as it can go without looking blurry. Try muting sound or picking a larger target."
       );
     }
 
     const bufferCopy = new Uint8Array(outBytes.byteLength);
     bufferCopy.set(outBytes);
     const blob = new Blob([bufferCopy.buffer], { type: "video/mp4" });
-    options.onProgress?.(100, "Done — zero bytes uploaded");
+    options.onProgress?.(100, "Done — nothing uploaded");
 
     return {
       blob,
@@ -302,6 +306,7 @@ async function compressWithFfmpegWasm(
       warnings,
     };
   } finally {
+    activeProgressHandler = null;
     await ffmpeg.deleteFile(inputName).catch(() => false);
     await ffmpeg.deleteFile(outputName).catch(() => false);
   }
@@ -347,13 +352,16 @@ async function compressVideoWithBrowserNative(
   // Must stay muted so browser autoplay policy never blocks programmatic encode after async awaits
   video.muted = true;
 
+  let stream: MediaStream | null = null;
+  let rafId = 0;
+
   try {
     await new Promise<void>((resolve, reject) => {
       video.onloadeddata = () => resolve();
-      video.onerror = () => reject(new Error("Could not decode local video stream"));
+      video.onerror = () => reject(new Error("Could not read this video file"));
     });
 
-    const stream = canvas.captureStream(plan.targetFps);
+    stream = canvas.captureStream(plan.targetFps);
     const mimeCandidates = [
       "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
       "video/webm;codecs=vp9,opus",
@@ -366,7 +374,6 @@ async function compressVideoWithBrowserNative(
     const recorder = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: plan.videoKbps * 1000,
-      audioBitsPerSecond: plan.audioKbps * 1000,
     });
 
     const chunks: BlobPart[] = [];
@@ -374,11 +381,13 @@ async function compressVideoWithBrowserNative(
       if (ev.data.size > 0) chunks.push(ev.data);
     };
 
-    const finished = new Promise<Blob>((resolve) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
+    const finished = new Promise<Blob>((resolve, reject) => {
+      recorder.onstop = () =>
+        resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
+      recorder.onerror = () =>
+        reject(new Error("Browser video recording failed"));
     });
 
-    let rafId = 0;
     const drawFrame = () => {
       if (video.paused || video.ended) return;
       ctx.drawImage(video, 0, 0, outW, outH);
@@ -386,7 +395,7 @@ async function compressVideoWithBrowserNative(
         96,
         Math.round(20 + (video.currentTime / Math.max(1, metadata.durationSeconds)) * 75)
       );
-      options.onProgress?.(pct, "Encoding locally with browser hardware codec...");
+      options.onProgress?.(pct, "Shrinking video with your browser...");
       rafId = requestAnimationFrame(drawFrame);
     };
 
@@ -394,16 +403,19 @@ async function compressVideoWithBrowserNative(
     await video.play();
     drawFrame();
 
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
       video.onended = () => resolve();
+      video.onerror = () => reject(new Error("Video playback interrupted"));
     });
 
     cancelAnimationFrame(rafId);
     ctx.drawImage(video, 0, 0, outW, outH);
-    recorder.stop();
+    if (recorder.state !== "inactive") {
+      recorder.stop();
+    }
     const blob = await finished;
 
-    options.onProgress?.(100, "Done — browser-native fallback");
+    options.onProgress?.(100, "Done — nothing uploaded");
     return {
       blob,
       outputSize: blob.size,
@@ -411,10 +423,12 @@ async function compressVideoWithBrowserNative(
       plan,
       metadata,
       warnings: [
-        "Wasm CDN unreachable offline — used built-in browser hardware codec fallback.",
+        "Used your browser's built-in video tool while offline.",
       ],
     };
   } finally {
+    cancelAnimationFrame(rafId);
+    stream?.getTracks().forEach((track) => track.stop());
     video.pause();
     video.removeAttribute("src");
     URL.revokeObjectURL(srcUrl);
@@ -425,7 +439,7 @@ export async function compressVideoLocally(
   file: File,
   options: VideoCompressOptions
 ): Promise<VideoCompressResult> {
-  options.onProgress?.(4, "Reading video dimensions & duration locally...");
+  options.onProgress?.(4, "Checking video size and length...");
   const metadata = await probeVideoMetadata(file);
 
   try {
@@ -435,7 +449,7 @@ export async function compressVideoLocally(
     try {
       options.onProgress?.(
         14,
-        "Switching to built-in browser hardware video codec..."
+        "Switching to your browser's built-in video tool..."
       );
       return await compressVideoWithBrowserNative(file, metadata, options);
     } catch {

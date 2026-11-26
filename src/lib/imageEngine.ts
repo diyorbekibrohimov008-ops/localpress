@@ -16,13 +16,14 @@ export async function compressImageLocally(
   file: File,
   options: ImageCompressOptions
 ): Promise<ImageCompressResult> {
-  options.onProgress?.(15, "Decoding image locally...");
+  options.onProgress?.(15, "Opening image...");
   const bitmap = await createImageBitmap(file);
   const warnings: string[] = [];
 
   try {
     const scales = [1, 0.85, 0.65, 0.45];
-    let bestBlob: Blob | null = null;
+    let bestFittingBlob: Blob | null = null;
+    let smallestOverTargetBlob: Blob | null = null;
 
     for (let sIdx = 0; sIdx < scales.length; sIdx++) {
       const scale = scales[sIdx];
@@ -40,40 +41,44 @@ export async function compressImageLocally(
       // Binary search JPEG quality from 0.92 down to 0.35
       let low = 0.35;
       let high = 0.92;
+      let scaleBestFit: Blob | null = null;
       for (let step = 0; step < 5; step++) {
         const mid = Number(((low + high) / 2).toFixed(2));
         options.onProgress?.(
           25 + sIdx * 18 + step * 3,
-          `Tuning visual quality (${Math.round(mid * 100)}%)...`
+          `Adjusting image quality (${Math.round(mid * 100)}%)...`
         );
         const candidate = await new Promise<Blob | null>((resolve) =>
           canvas.toBlob(resolve, "image/jpeg", mid)
         );
         if (!candidate) continue;
-        if (!bestBlob || candidate.size < bestBlob.size) {
-          bestBlob = candidate;
-        }
+
         if (candidate.size <= options.targetBytes) {
-          bestBlob = candidate;
+          scaleBestFit = candidate;
           low = mid;
         } else {
+          if (!smallestOverTargetBlob || candidate.size < smallestOverTargetBlob.size) {
+            smallestOverTargetBlob = candidate;
+          }
           high = mid;
         }
       }
 
-      if (bestBlob && bestBlob.size <= options.targetBytes) {
+      if (scaleBestFit) {
+        bestFittingBlob = scaleBestFit;
         break;
       }
     }
 
+    let bestBlob = bestFittingBlob ?? smallestOverTargetBlob;
     if (!bestBlob) {
-      throw new Error("Could not encode compressed image");
+      throw new Error("Could not save compressed image");
     }
 
     if (bestBlob.size >= file.size && file.size <= options.targetBytes) {
       bestBlob = file;
     } else if (bestBlob.size > options.targetBytes) {
-      warnings.push("Image reached minimum safe resolution without distortion.");
+      warnings.push("Image reached minimum safe size without losing clarity.");
     }
 
     options.onProgress?.(100, "Done");
